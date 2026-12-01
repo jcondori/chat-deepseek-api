@@ -1,0 +1,10 @@
+.env
+.env.docker
+.git
+.venv
+.chrome-profile
+login.json
+**/__pycache__
+*.egg-info
+dist
+build

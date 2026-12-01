@@ -1,0 +1,43 @@
+x-hardened: &hardened
+  build: .
+  image: chat-deepseek-api:local
+  # Same hostname in both services: Chrome recognises its own profile lock.
+  hostname: chat-deepseek-api
+  user: "10001:10001"
+  read_only: true
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
+  tmpfs: ["/tmp:size=256m,mode=1777"]
+  shm_size: 64m
+  mem_limit: 1200m
+  memswap_limit: 2g
+  pids_limit: 512
+  env_file: .env.docker
+  volumes: ["profile:/data/profile"]
+  networks: [egress]
+
+services:
+  api:
+    <<: *hardened
+    command: ["serve"]
+    # Host port 8788: session-gateway already publishes 8787.
+    ports: ["127.0.0.1:8788:8787"]
+    restart: unless-stopped
+    # Time for Chrome to close and write the renewed cookies.
+    stop_grace_period: 20s
+
+  # Only on demand: docker compose stop api && docker compose run --rm --service-ports login
+  login:
+    <<: *hardened
+    command: ["login"]
+    ports: ["127.0.0.1:6080:6080"]
+    profiles: ["login"]
+
+volumes:
+  profile:
+
+networks:
+  egress:
+    driver: bridge
+    driver_opts:
+      com.docker.network.bridge.enable_icc: "false"

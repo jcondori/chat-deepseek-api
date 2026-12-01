@@ -175,3 +175,6 @@ examples/deepseek_api
 
 # Chrome profile used by the browser client (session cookies)
 .chrome-profile/
+
+# Environment of the Docker image (API token, VNC password)
+.env.docker
