@@ -70,7 +70,33 @@ Siempre pasar `profile_dir=PROFILE`: si se omite, la librería usa `~/.chat-deep
 | `await app.delete_all_chats()` | Borra todos los chats de la cuenta, incluidos los fijados (irreversible) |
 | `await app.close()` | Cierra Chrome (con `keep_open=True` lo deja abierto para que la siguiente ejecución se conecte por el puerto 9333) |
 
-Otros parámetros de `create`: `response_timeout` (s, por defecto 300), `dump_dir` (guarda el stream crudo), `verbose_level`, `keep_open`, `cdp_port`.
+Otros parámetros de `create`: `response_timeout` (s, por defecto 300), `dump_dir` (guarda el stream crudo), `verbose_level`, `keep_open`, `cdp_port`, `extra_args` (más flags de Chrome).
+
+## API HTTP en Docker
+
+Contenedor con Google Chrome + la API (`chat_deepseek_api/server.py`), publicada solo en `127.0.0.1:8788`. El perfil vive en el volumen `profile`.
+
+1. `cp .env.docker.example .env.docker` y llenar `DEEPSEEK_API_TOKEN` (`openssl rand -hex 32`) y `VNC_PASSWORD`.
+2. `docker compose build`
+3. Login (una vez, o cuando venza la sesión): `docker compose stop api`, luego `docker compose run --rm --service-ports login`, abrir `http://localhost:6080/vnc.html`, iniciar sesión en DeepSeek (con usuario y contraseña pide además un código MFA por correo la primera vez). Al ver el chat, Chrome se cierra solo y guarda las cookies; el comando termina con `Logged in; profile saved.`
+4. `docker compose up -d api` y revisar `docker compose logs api` (debe decir `DeepSeek browser ready.`).
+
+El login no sirve copiado desde Windows: las cookies del perfil de Windows están cifradas con DPAPI. `api` y `login` usan el mismo perfil: nunca a la vez.
+
+Todas las rutas salvo `/health` piden `Authorization: Bearer <DEEPSEEK_API_TOKEN>`:
+
+| Ruta | Qué hace |
+|---|---|
+| `GET /health` | `{"ok": true}` |
+| `POST /chat` | JSON `{"message", "chat_id"?, "think"?, "search"?, "stream"?}` o multipart con los mismos campos y uno o más `file`. Sin `chat_id` abre un chat nuevo. Responde `{"chat_id", "thinking", "text"}`; con `stream` true, NDJSON (`{"type": "thinking"/"text", "content"}` y al final `{"type": "done", "chat_id"}` o `{"type": "error"}`) |
+| `GET /chats?limit=N` | `{"chats": [...]}` |
+| `DELETE /chats/{id}` | Borra ese chat |
+
+```powershell
+curl.exe -H "Authorization: Bearer $env:DS_TOKEN" -F "message=¿Qué dice la imagen?" -F "file=@foto.png" http://127.0.0.1:8788/chat
+```
+
+Atiende un chat a la vez (las demás peticiones esperan). Errores: `400` con el motivo, `401` sin token, `413` si pasa `MAX_UPLOAD_MB`, `502` con solo el tipo de error (el detalle queda en `docker compose logs api`). Autoprueba sin navegador: `docker compose run --rm api test`.
 
 ## Límites
 
@@ -85,6 +111,7 @@ Otros parámetros de `create`: `response_timeout` (s, por defecto 300), `dump_di
 | Error | Solución |
 |---|---|
 | `Not logged in and Chrome is headless...` | La sesión venció. El usuario debe ejecutar `.venv\Scripts\python examples\browser_app.py --login`, iniciar sesión en la ventana y cerrarla (requiere a una persona: no hacerlo en automático). |
+| API: `docker compose logs api` con `Not logged in and Chrome is headless` | Sesión vencida en el volumen: repetir el paso de login de "API HTTP en Docker". |
 | `Chrome exited at startup...` | Hay otro Chrome usando `.chrome-profile`: cerrarlo y reintentar. |
 | `TimeoutError: No response from DeepSeek` | La web no respondió o cambió. Repetir sin `--headless` para ver la página, y con `--dump <carpeta>` para revisar el stream. |
 | Respuesta vacía o texto raro | Probablemente cambió el formato del stream: revisar con `--dump` y ajustar `chat_deepseek_api/stream_parser.py`. |
