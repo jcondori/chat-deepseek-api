@@ -58,3 +58,10 @@ Two clients share `MessageData` (`model.py`) as the unit yielded by `chat()`.
 - `.env`, `login.json` and the Chrome profile directory contain credentials/session tokens — never commit them.
 - Chrome refuses to start a second instance on the same `--user-data-dir`; close leftover windows of the profile before running the browser client.
 - DOM assumptions in the browser client are minimal (`textarea` + Enter); if the site changes, `INPUT_SELECTOR` and the `COMPLETION_PATTERNS` URLs are the places to adjust.
+
+## Deployment (contabo-server, since 2026-12-01)
+
+- Docker (`docker.io` + `docker-compose-v2` from Ubuntu 26.04) was installed for this; `/etc/docker/daemon.json` has log driver `local` (10m × 3) and `live-restore`. The `docker` group stays empty. nginx and fail2ban were not touched: the API is only on `127.0.0.1:8788` of the server (use an SSH tunnel, `ssh -L 8788:127.0.0.1:8788 contabo-server`).
+- Code in `/opt/chat-deepseek-api` (root, `700`), copied with `git archive HEAD | ssh contabo-server 'tar -x -C /opt/chat-deepseek-api'` (the server does not clone this repo). Update = new `git archive` + `docker compose build` (in the background, log to a file) + `docker compose up -d api`, from that directory. `.env.docker` there (`600`) has its own token and VNC password; never print them.
+- **Login from the server does not work**: user and password are accepted, but hCaptcha keeps asking image rounds from the datacenter IP. The session was instead copied from the local Docker volume: `docker compose stop api` locally (Chrome writes the cookies), `tar` of the `chat-deepseek-api_profile` volume run inside the image without `Singleton*`, `*Cache*`, `Crashpad`, scp to the server, `find -delete` + `tar -x` into the server volume with the image (user 10001), then `shred` both copies. Repeat this if the session expires (log in locally first). Running `tar` through Git Bash needs `MSYS_NO_PATHCONV=1`.
+- Measured: ~570 MiB after a chat with an image (server has 12 GB). `restart: unless-stopped` brings it back after a reboot.
