@@ -7,6 +7,7 @@ anti-bot check passes), then close that window. The profile keeps the session.
     python examples/browser_app.py                       # interactive chat
     python examples/browser_app.py "who are you"         # one question
     python examples/browser_app.py --think "2+2*2?"      # with DeepThink
+    python examples/browser_app.py --image a.png "describe it"  # attach files
 """
 
 import argparse
@@ -21,9 +22,10 @@ from chat_deepseek_api.stream_parser import THINKING
 REPO_PROFILE_DIR = Path(__file__).resolve().parent.parent / ".chrome-profile"
 
 
-async def ask(app: DeepseekBrowserAPI, prompt: str, think, search):
+async def ask(app: DeepseekBrowserAPI, prompt: str, think, search, files=None):
     in_thinking = False
-    async for chunk in app.chat(prompt, thinking_enabled=think, search_enabled=search):
+    async for chunk in app.chat(prompt, thinking_enabled=think, search_enabled=search,
+                                files=files):
         delta = chunk.choices[0].delta
         if delta.type == THINKING and not in_thinking:
             print("[thinking] ", end="", flush=True)
@@ -40,6 +42,8 @@ async def main():
     parser.add_argument("prompt", nargs="*")
     parser.add_argument("--think", action="store_true", default=None)
     parser.add_argument("--search", action="store_true", default=None)
+    parser.add_argument("--file", "--image", dest="files", action="append", metavar="PATH",
+                        help="Attach a file (image, PDF, doc...) to the first message; repeatable")
     parser.add_argument("--profile", default=str(REPO_PROFILE_DIR),
                         help="Chrome profile directory (default: <repo>/.chrome-profile)")
     parser.add_argument("--headless", action="store_true")
@@ -93,9 +97,10 @@ async def main():
 
         await app.new_chat()
         if args.prompt:
-            await ask(app, " ".join(args.prompt), args.think, args.search)
+            await ask(app, " ".join(args.prompt), args.think, args.search, args.files)
             print(f"(chat id: {app.chat_id})", file=sys.stderr)
             return
+        files = args.files
         while True:
             try:
                 prompt = input("> ").strip()
@@ -103,7 +108,8 @@ async def main():
                 break
             if prompt in ("", "exit", "quit"):
                 break
-            await ask(app, prompt, args.think, args.search)
+            await ask(app, prompt, args.think, args.search, files)
+            files = None  # attached only to the first message
     finally:
         await app.close()
 

@@ -26,6 +26,7 @@ BASE_URL = "https://chat.deepseek.com"
 CHAT_URL_RE = re.compile(r"/a/chat/s/([0-9a-fA-F-]{36})")
 COMPLETION_PATTERNS = ("/chat/completion", "/chat/regenerate", "/chat/resume")
 INPUT_SELECTOR = "textarea"
+FILE_INPUT_SELECTOR = "input[type=file]"
 DEFAULT_PROFILE_DIR = Path.home() / ".chat-deepseek-api" / "chrome-profile"
 DEFAULT_CDP_PORT = 9333
 CHROME_CANDIDATES = [
@@ -119,7 +120,8 @@ async ({method, path, query, body}) => {
   try { const parsed = JSON.parse(raw); token = (parsed && parsed.value) || parsed; } catch (e) {}
   const url = new URL(path, location.origin);
   for (const [k, v] of Object.entries(query || {})) {
-    if (v !== null && v !== undefined) url.searchParams.set(k, String(v));
+    // Arrays become repeated params (?k=a&k=b).
+    for (const item of [].concat(v ?? [])) url.searchParams.append(k, String(item));
   }
   const headers = { 'x-client-platform': 'web' };
   if (token) headers['authorization'] = 'Bearer ' + token;
@@ -450,11 +452,14 @@ class DeepseekBrowserAPI:
         parent_message_id=None,
         thinking_enabled: Optional[bool] = None,
         search_enabled: Optional[bool] = None,
+        files: Union[None, str, Path, Iterable[Union[str, Path]]] = None,
     ) -> AsyncIterator[MessageData]:
         """Send ``message`` through the web UI and yield the response pieces.
 
         ``id`` opens that chat session first; ``None`` continues the chat that is
         open in the page (call ``new_chat()`` to start a fresh one).
+        ``files`` attaches local files (images, PDF, docs...) to the message,
+        like the web's paperclip; it waits until DeepSeek has parsed them.
         ``parent_message_id`` is accepted for compatibility and ignored: the web
         app always continues from the last message of the open chat.
         ``thinking_enabled`` / ``search_enabled`` override the request sent by
@@ -470,6 +475,11 @@ class DeepseekBrowserAPI:
             if search_enabled is not None:
                 self._overrides["search_enabled"] = search_enabled
 
+            if files:
+                await self._attach_files(
+                    [files] if isinstance(files, (str, Path)) else list(files)
+                )
+
             self._drain_events()
             box = self._page.locator(INPUT_SELECTOR).first
             await box.fill(message)
@@ -481,6 +491,67 @@ class DeepseekBrowserAPI:
             match = CHAT_URL_RE.search(self._page.url)
             if match:
                 self.chat_id = match.group(1)
+
+    async def _attach_files(self, paths: List[Union[str, Path]]) -> List[str]:
+        """Upload files through the page's file input and wait until DeepSeek
+        reports them parsed. The page then sends their ids (``ref_file_ids``)
+        with the next message. Returns the file ids."""
+        paths = [Path(p) for p in paths]
+        missing = [str(p) for p in paths if not p.is_file()]
+        if missing:
+            raise FileNotFoundError(f"Files not found: {', '.join(missing)}")
+        page = self._page
+        uploads = []
+
+        def on_response(response):
+            if "/api/v0/file/upload_file" in response.url:
+                uploads.append(response)
+
+        page.on("response", on_response)
+        try:
+            await page.set_input_files(FILE_INPUT_SELECTOR, [str(p) for p in paths])
+            deadline = time.monotonic() + self.response_timeout
+            while len(uploads) < len(paths):
+                if time.monotonic() > deadline:
+                    raise TimeoutError("File upload did not start")
+                await asyncio.sleep(0.2)
+        finally:
+            page.remove_listener("response", on_response)
+
+        ids = []
+        for response in uploads:
+            text = await response.text()
+            try:
+                data = json.loads(text)["data"]["biz_data"]
+                ids.append(data["id"])
+            except (json.JSONDecodeError, KeyError, TypeError):
+                raise RuntimeError(
+                    f"File upload failed (status {response.status}): {text[:300]}"
+                ) from None
+
+        deadline = time.monotonic() + self.response_timeout
+        while True:
+            data = await self._api(
+                "GET", "/api/v0/file/fetch_files", query={"file_ids": ids}
+            )
+            states = {f["id"]: f for f in data.get("files") or []}
+            pending = False
+            for file_id in ids:
+                info = states.get(file_id) or {}
+                status = info.get("status")
+                if status in (None, "PENDING", "PARSING"):
+                    pending = True
+                elif status != "SUCCESS":
+                    raise RuntimeError(
+                        f"DeepSeek could not process {info.get('file_name')}: "
+                        f"{status} (error {info.get('error_code')})"
+                    )
+            if not pending:
+                self._log(f"Attached {len(ids)} file(s).")
+                return ids
+            if time.monotonic() > deadline:
+                raise TimeoutError("DeepSeek did not finish processing the files")
+            await asyncio.sleep(1)
 
     # -------------------------------------------------------------- streaming
     def _on_stream_event(self, stream_id: str, kind: str, data: str):
