@@ -99,7 +99,11 @@ async def read_chat_request(request, tmpdir):
     """Return (options dict, list of saved file paths)."""
     files = []
     if request.content_type == "multipart/form-data":
-        form = await request.post()
+        try:
+            form = await request.post()
+        except UnicodeDecodeError:
+            # e.g. curl on Windows sends non-ASCII arguments in the console code page.
+            raise BadRequest("form fields must be UTF-8") from None
         data = {}
         for key, value in form.items():
             if isinstance(value, web.FileField):

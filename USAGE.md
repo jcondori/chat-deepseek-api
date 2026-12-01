@@ -93,8 +93,10 @@ Todas las rutas salvo `/health` piden `Authorization: Bearer <DEEPSEEK_API_TOKEN
 | `DELETE /chats/{id}` | Borra ese chat |
 
 ```powershell
-curl.exe -H "Authorization: Bearer $env:DS_TOKEN" -F "message=¿Qué dice la imagen?" -F "file=@foto.png" http://127.0.0.1:8788/chat
+curl.exe -H "Authorization: Bearer $env:DS_TOKEN" -F "message=<prompt.txt" -F "file=@foto.png" http://127.0.0.1:8788/chat
 ```
+
+En Windows, `curl` manda los argumentos con tildes o `ñ` en la página de códigos de la consola, no en UTF-8, y la API responde `400 form fields must be UTF-8`. Por eso el mensaje va en un archivo UTF-8 (`message=<prompt.txt`); con texto ASCII basta `-F "message=..."`.
 
 Atiende un chat a la vez (las demás peticiones esperan). Errores: `400` con el motivo, `401` sin token, `413` si pasa `MAX_UPLOAD_MB`, `502` con solo el tipo de error (el detalle queda en `docker compose logs api`). Autoprueba sin navegador: `docker compose run --rm api test`.
 

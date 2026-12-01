@@ -80,6 +80,13 @@ async def run():
         assert lines[-1] == {"type": "done", "chat_id": CHAT_ID}
         assert api.calls[-1] == ("describe", CHAT_ID, None, False, ["photo.png", "doc.pdf"])
 
+        # Like curl.exe on Windows: a text field in the console code page.
+        latin1 = (b'--B\r\nContent-Disposition: form-data; name="message"\r\n\r\n'
+                  + "qu\xe9".encode("cp1252") + b"\r\n--B--\r\n")
+        r = await c.post("/chat", data=latin1, headers={
+            **AUTH, "Content-Type": "multipart/form-data; boundary=B"})
+        assert (await r.json()) == {"error": "form fields must be UTF-8"}, await r.text()
+
         big = aiohttp.FormData()
         big.add_field("message", "x")
         big.add_field("file", b"0" * (2 * 1024 * 1024), filename="big.png")
