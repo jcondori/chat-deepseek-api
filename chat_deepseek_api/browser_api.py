@@ -61,7 +61,8 @@ def _cdp_alive(port: int) -> bool:
         return False
 
 
-def open_login_window(profile_dir: Optional[str] = None, chrome_path: Optional[str] = None):
+def open_login_window(profile_dir: Optional[str] = None, chrome_path: Optional[str] = None,
+                      extra_args: Iterable[str] = ()):
     """Open the profile in a plain Chrome (no automation, no debugging port)
     and block until the window is closed. Use it to log in when the anti-bot
     check rejects the automated browser."""
@@ -70,7 +71,7 @@ def open_login_window(profile_dir: Optional[str] = None, chrome_path: Optional[s
     exe = chrome_path or find_chrome()
     subprocess.run(
         [exe, f"--user-data-dir={profile}", "--no-first-run",
-         "--no-default-browser-check", f"{BASE_URL}/sign_in"],
+         "--no-default-browser-check", *extra_args, f"{BASE_URL}/sign_in"],
         check=False,
     )
 
@@ -156,6 +157,7 @@ class DeepseekBrowserAPI:
         chrome_path: Optional[str] = None,
         cdp_port: int = DEFAULT_CDP_PORT,
         keep_open: bool = False,
+        extra_args: Iterable[str] = (),
     ):
         """
         Parameters:
@@ -177,6 +179,7 @@ class DeepseekBrowserAPI:
         login_timeout (float): Seconds to wait for a manual login in the window.
         response_timeout (float): Seconds to wait between stream events.
         dump_dir (str): If set, every raw completion stream is saved there.
+        extra_args (list): More Chrome flags (e.g. ``--no-sandbox`` in Docker).
         """
         self.profile_dir = Path(profile_dir) if profile_dir else DEFAULT_PROFILE_DIR
         self.headless = headless
@@ -191,6 +194,7 @@ class DeepseekBrowserAPI:
         self.chrome_path = chrome_path
         self.cdp_port = cdp_port
         self.keep_open = keep_open
+        self.extra_args = list(extra_args)
 
         self.chat_id: Optional[str] = None
         self._chrome_proc: Optional[subprocess.Popen] = None
@@ -223,7 +227,7 @@ class DeepseekBrowserAPI:
                 channel=self.channel,
                 headless=self.headless,
                 no_viewport=True,
-                args=["--disable-blink-features=AutomationControlled"],
+                args=["--disable-blink-features=AutomationControlled", *self.extra_args],
             )
         await self._context.expose_function("__dsStream", self._on_stream_event)
         await self._context.add_init_script(FETCH_HOOK)
@@ -279,6 +283,7 @@ class DeepseekBrowserAPI:
                 # System-installed extensions (Acrobat, IDM...) load in every
                 # profile and took ~600 MB of the ~1.1 GB measured.
                 "--disable-extensions",
+                *self.extra_args,
             ]
             if self.headless:
                 args.append("--headless=new")
